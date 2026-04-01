@@ -1,16 +1,17 @@
 "use client"
 
-import { useState, useCallback } from "react"
+import { useState, useCallback, useRef, useEffect } from "react"
 import { Document, Page, pdfjs } from "react-pdf"
 import "react-pdf/dist/Page/AnnotationLayer.css"
 import "react-pdf/dist/Page/TextLayer.css"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Loading03Icon,
+  Add01Icon,
+  Remove01Icon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
@@ -31,6 +32,10 @@ interface PdfViewerProps {
   onPageChange: (page: number) => void
 }
 
+const ZOOM_STEP = 0.25
+const ZOOM_MIN = 0.5
+const ZOOM_MAX = 3
+
 export function PdfViewer({
   file,
   onLoadSuccess,
@@ -41,6 +46,10 @@ export function PdfViewer({
 }: PdfViewerProps) {
   const [pageInputValue, setPageInputValue] = useState("")
   const [loading, setLoading] = useState(false)
+  const [scale, setScale] = useState(1)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+  const isScrollingToPage = useRef(false)
 
   const handleDocumentLoadSuccess = useCallback(
     async (pdf: pdfjs.PDFDocumentProxy) => {
@@ -59,11 +68,69 @@ export function PdfViewer({
     if (e.key === "Enter") {
       const page = parseInt(pageInputValue, 10)
       if (page >= 1 && page <= totalPages) {
-        onPageChange(page)
+        scrollToPage(page)
       }
       setPageInputValue("")
     }
   }
+
+  const scrollToPage = useCallback(
+    (page: number) => {
+      const el = pageRefs.current.get(page)
+      if (el && containerRef.current) {
+        isScrollingToPage.current = true
+        el.scrollIntoView({ behavior: "smooth", block: "start" })
+        onPageChange(page)
+        setTimeout(() => {
+          isScrollingToPage.current = false
+        }, 500)
+      }
+    },
+    [onPageChange]
+  )
+
+  // Track current page on scroll via IntersectionObserver
+  useEffect(() => {
+    if (!containerRef.current || totalPages === 0) return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (isScrollingToPage.current) return
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const pageNum = Number(entry.target.getAttribute("data-page"))
+            if (pageNum && pageNum !== currentPage) {
+              onPageChange(pageNum)
+            }
+          }
+        }
+      },
+      {
+        root: containerRef.current,
+        threshold: 0.5,
+      }
+    )
+
+    for (const [, el] of pageRefs.current) {
+      observer.observe(el)
+    }
+
+    return () => observer.disconnect()
+  }, [totalPages, currentPage, onPageChange])
+
+  const setPageRef = useCallback(
+    (page: number) => (el: HTMLDivElement | null) => {
+      if (el) {
+        pageRefs.current.set(page, el)
+      } else {
+        pageRefs.current.delete(page)
+      }
+    },
+    []
+  )
+
+  const zoomIn = () => setScale((s) => Math.min(s + ZOOM_STEP, ZOOM_MAX))
+  const zoomOut = () => setScale((s) => Math.max(s - ZOOM_STEP, ZOOM_MIN))
 
   if (!file) {
     return (
@@ -80,7 +147,7 @@ export function PdfViewer({
         <Button
           variant="ghost"
           size="icon-sm"
-          onClick={() => onPageChange(currentPage - 1)}
+          onClick={() => scrollToPage(currentPage - 1)}
           disabled={currentPage <= 1}
         >
           <HugeiconsIcon icon={ArrowLeft01Icon} />
@@ -93,7 +160,7 @@ export function PdfViewer({
         <Button
           variant="ghost"
           size="icon-sm"
-          onClick={() => onPageChange(currentPage + 1)}
+          onClick={() => scrollToPage(currentPage + 1)}
           disabled={currentPage >= totalPages}
         >
           <HugeiconsIcon icon={ArrowRight01Icon} />
@@ -109,31 +176,64 @@ export function PdfViewer({
           min={1}
           max={totalPages}
         />
+
+        <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={zoomOut}
+            disabled={scale <= ZOOM_MIN}
+          >
+            <HugeiconsIcon icon={Remove01Icon} />
+          </Button>
+
+          <span className="w-12 text-center text-sm text-muted-foreground">
+            {Math.round(scale * 100)}%
+          </span>
+
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={zoomIn}
+            disabled={scale >= ZOOM_MAX}
+          >
+            <HugeiconsIcon icon={Add01Icon} />
+          </Button>
+        </div>
       </div>
 
-      {/* PDF content */}
-      <ScrollArea className="flex-1">
-        <div className="flex justify-center p-4">
-          {loading && (
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <HugeiconsIcon icon={Loading03Icon} className="animate-spin" />
-              Đang tải...
-            </div>
-          )}
-          <Document
-            file={`/${file}`}
-            onLoadSuccess={handleDocumentLoadSuccess}
-            onLoadStart={() => setLoading(true)}
-            loading={null}
-          >
-            <Page
-              pageNumber={currentPage}
-              renderTextLayer={true}
-              renderAnnotationLayer={true}
-            />
-          </Document>
-        </div>
-      </ScrollArea>
+      {/* PDF content — continuous scroll */}
+      <div ref={containerRef} className="flex-1 overflow-auto">
+        {loading && (
+          <div className="flex items-center justify-center gap-2 p-8 text-muted-foreground">
+            <HugeiconsIcon icon={Loading03Icon} className="animate-spin" />
+            Đang tải...
+          </div>
+        )}
+        <Document
+          file={`/${file}`}
+          onLoadSuccess={handleDocumentLoadSuccess}
+          onLoadStart={() => setLoading(true)}
+          loading={null}
+        >
+          {totalPages > 0 &&
+            Array.from({ length: totalPages }, (_, i) => (
+              <div
+                key={i + 1}
+                ref={setPageRef(i + 1)}
+                data-page={i + 1}
+                className="flex justify-center border-b border-muted py-4"
+              >
+                <Page
+                  pageNumber={i + 1}
+                  scale={scale}
+                  renderTextLayer={true}
+                  renderAnnotationLayer={true}
+                />
+              </div>
+            ))}
+        </Document>
+      </div>
     </div>
   )
 }
