@@ -156,6 +156,24 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
 
   useImperativeHandle(ref, () => ({ scrollToPage }), [scrollToPage])
 
+  // Pinch-to-zoom on trackpad (Ctrl+wheel)
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      const delta = -e.deltaY * 0.01
+      setScale((s) =>
+        Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((s + delta) * 100) / 100))
+      )
+    }
+
+    container.addEventListener("wheel", handleWheel, { passive: false })
+    return () => container.removeEventListener("wheel", handleWheel)
+  }, [])
+
   // Track visible pages via IntersectionObserver
   useEffect(() => {
     if (!containerRef.current || totalPages === 0) return
