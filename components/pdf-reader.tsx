@@ -4,7 +4,7 @@ import { useState, useCallback, useRef } from "react"
 import { pdfjs } from "react-pdf"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { PdfSidebar } from "@/components/pdf-sidebar"
-import { PdfViewer } from "@/components/pdf-viewer"
+import { PdfViewer, type PdfViewerHandle } from "@/components/pdf-viewer"
 import { PdfToc } from "@/components/pdf-toc"
 
 interface OutlineItem {
@@ -19,6 +19,7 @@ export function PdfReader() {
   const [totalPages, setTotalPages] = useState(0)
   const [outline, setOutline] = useState<OutlineItem[]>([])
   const pdfDocRef = useRef<pdfjs.PDFDocumentProxy | null>(null)
+  const viewerRef = useRef<PdfViewerHandle>(null)
 
   const handleFileSelect = useCallback((filename: string) => {
     setCurrentFile(filename)
@@ -61,7 +62,8 @@ export function PdfReader() {
 
       const ref = explicitDest[0] as { num: number; gen: number }
       const pageIndex = await pdfDocRef.current.getPageIndex(ref)
-      setCurrentPage(pageIndex + 1)
+      const targetPage = pageIndex + 1
+      viewerRef.current?.scrollToPage(targetPage)
     } catch {
       // If destination resolution fails, ignore silently
     }
@@ -80,6 +82,7 @@ export function PdfReader() {
         <PdfSidebar currentFile={currentFile} onFileSelect={handleFileSelect} />
 
         <PdfViewer
+          ref={viewerRef}
           file={currentFile}
           onLoadSuccess={handleLoadSuccess}
           onDocumentRef={handleDocumentRef}

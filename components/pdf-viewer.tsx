@@ -1,6 +1,14 @@
 "use client"
 
-import { useState, useCallback, useRef, useEffect, memo } from "react"
+import {
+  useState,
+  useCallback,
+  useRef,
+  useEffect,
+  useImperativeHandle,
+  forwardRef,
+  memo,
+} from "react"
 import { Document, Page, pdfjs } from "react-pdf"
 import "react-pdf/dist/Page/AnnotationLayer.css"
 import "react-pdf/dist/Page/TextLayer.css"
@@ -37,6 +45,10 @@ const ZOOM_MIN = 0.5
 const ZOOM_MAX = 3
 const OVERSCAN = 3 // render pages within ±3 of visible range
 
+export interface PdfViewerHandle {
+  scrollToPage: (page: number) => void
+}
+
 const LazyPage = memo(function LazyPage({
   pageNumber,
   scale,
@@ -70,14 +82,11 @@ const LazyPage = memo(function LazyPage({
   )
 })
 
-export function PdfViewer({
-  file,
-  onLoadSuccess,
-  onDocumentRef,
-  currentPage,
-  totalPages,
-  onPageChange,
-}: PdfViewerProps) {
+export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
+  function PdfViewer(
+    { file, onLoadSuccess, onDocumentRef, currentPage, totalPages, onPageChange },
+    ref
+  ) {
   const [pageInputValue, setPageInputValue] = useState("")
   const [loading, setLoading] = useState(false)
   const [scale, setScale] = useState(1)
@@ -144,6 +153,8 @@ export function PdfViewer({
     },
     [onPageChange, totalPages]
   )
+
+  useImperativeHandle(ref, () => ({ scrollToPage }), [scrollToPage])
 
   // Track visible pages via IntersectionObserver
   useEffect(() => {
@@ -320,4 +331,4 @@ export function PdfViewer({
       </div>
     </div>
   )
-}
+})
