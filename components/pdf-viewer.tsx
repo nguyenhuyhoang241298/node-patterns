@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useCallback, useRef, useEffect } from "react"
+import { useState, useCallback, useRef, useEffect, memo } from "react"
 import { Document, Page, pdfjs } from "react-pdf"
 import "react-pdf/dist/Page/AnnotationLayer.css"
 import "react-pdf/dist/Page/TextLayer.css"
@@ -35,6 +35,40 @@ interface PdfViewerProps {
 const ZOOM_STEP = 0.25
 const ZOOM_MIN = 0.5
 const ZOOM_MAX = 3
+const OVERSCAN = 3 // render pages within ±3 of visible range
+
+const LazyPage = memo(function LazyPage({
+  pageNumber,
+  scale,
+  isNearViewport,
+  estimatedHeight,
+}: {
+  pageNumber: number
+  scale: number
+  isNearViewport: boolean
+  estimatedHeight: number
+}) {
+  if (!isNearViewport) {
+    return (
+      <div
+        style={{
+          height: estimatedHeight,
+          contentVisibility: "auto",
+          containIntrinsicHeight: `${estimatedHeight}px`,
+        }}
+      />
+    )
+  }
+
+  return (
+    <Page
+      pageNumber={pageNumber}
+      scale={scale}
+      renderTextLayer={true}
+      renderAnnotationLayer={true}
+    />
+  )
+})
 
 export function PdfViewer({
   file,
@@ -47,6 +81,8 @@ export function PdfViewer({
   const [pageInputValue, setPageInputValue] = useState("")
   const [loading, setLoading] = useState(false)
   const [scale, setScale] = useState(1)
+  const [visiblePages, setVisiblePages] = useState<Set<number>>(new Set([1]))
+  const [pageHeight, setPageHeight] = useState(1056) // A4 default at scale=1
   const containerRef = useRef<HTMLDivElement>(null)
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   const isScrollingToPage = useRef(false)
@@ -60,6 +96,11 @@ export function PdfViewer({
       })
       onDocumentRef?.(pdf)
       setLoading(false)
+
+      // Get actual first page height for accurate placeholders
+      const page = await pdf.getPage(1)
+      const viewport = page.getViewport({ scale: 1 })
+      setPageHeight(viewport.height)
     },
     [onLoadSuccess, onDocumentRef]
   )
@@ -79,35 +120,62 @@ export function PdfViewer({
       const el = pageRefs.current.get(page)
       if (el && containerRef.current) {
         isScrollingToPage.current = true
-        el.scrollIntoView({ behavior: "smooth", block: "start" })
+        // Pre-expand visible range so the target page renders before scroll
+        setVisiblePages((prev) => {
+          const next = new Set(prev)
+          for (
+            let i = Math.max(1, page - OVERSCAN);
+            i <= Math.min(totalPages, page + OVERSCAN);
+            i++
+          ) {
+            next.add(i)
+          }
+          return next
+        })
+        // Use requestAnimationFrame to ensure render before scroll
+        requestAnimationFrame(() => {
+          el.scrollIntoView({ behavior: "smooth", block: "start" })
+        })
         onPageChange(page)
         setTimeout(() => {
           isScrollingToPage.current = false
-        }, 500)
+        }, 600)
       }
     },
-    [onPageChange]
+    [onPageChange, totalPages]
   )
 
-  // Track current page on scroll via IntersectionObserver
+  // Track visible pages via IntersectionObserver
   useEffect(() => {
     if (!containerRef.current || totalPages === 0) return
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (isScrollingToPage.current) return
+        const newVisible = new Set<number>()
+        let topVisiblePage: number | null = null
+
         for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const pageNum = Number(entry.target.getAttribute("data-page"))
-            if (pageNum && pageNum !== currentPage) {
-              onPageChange(pageNum)
+          const pageNum = Number(entry.target.getAttribute("data-page"))
+          if (entry.isIntersecting && pageNum) {
+            newVisible.add(pageNum)
+            if (topVisiblePage === null || pageNum < topVisiblePage) {
+              topVisiblePage = pageNum
             }
+          }
+        }
+
+        if (newVisible.size > 0) {
+          setVisiblePages(newVisible)
+          if (!isScrollingToPage.current && topVisiblePage !== null) {
+            onPageChange(topVisiblePage)
           }
         }
       },
       {
         root: containerRef.current,
-        threshold: 0.5,
+        // Start observing when page enters a larger area (1 viewport above/below)
+        rootMargin: "100% 0px",
+        threshold: 0,
       }
     )
 
@@ -116,7 +184,7 @@ export function PdfViewer({
     }
 
     return () => observer.disconnect()
-  }, [totalPages, currentPage, onPageChange])
+  }, [totalPages, onPageChange])
 
   const setPageRef = useCallback(
     (page: number) => (el: HTMLDivElement | null) => {
@@ -129,8 +197,20 @@ export function PdfViewer({
     []
   )
 
+  const isNearViewport = useCallback(
+    (page: number) => {
+      for (const v of visiblePages) {
+        if (Math.abs(page - v) <= OVERSCAN) return true
+      }
+      return false
+    },
+    [visiblePages]
+  )
+
   const zoomIn = () => setScale((s) => Math.min(s + ZOOM_STEP, ZOOM_MAX))
   const zoomOut = () => setScale((s) => Math.max(s - ZOOM_STEP, ZOOM_MIN))
+
+  const estimatedHeight = pageHeight * scale
 
   if (!file) {
     return (
@@ -202,7 +282,7 @@ export function PdfViewer({
         </div>
       </div>
 
-      {/* PDF content — continuous scroll */}
+      {/* PDF content — continuous scroll with lazy rendering */}
       <div ref={containerRef} className="flex-1 overflow-auto">
         {loading && (
           <div className="flex items-center justify-center gap-2 p-8 text-muted-foreground">
@@ -223,12 +303,16 @@ export function PdfViewer({
                 ref={setPageRef(i + 1)}
                 data-page={i + 1}
                 className="flex justify-center border-b border-muted py-4"
+                style={{
+                  contentVisibility: "auto",
+                  containIntrinsicHeight: `${estimatedHeight + 32}px`,
+                }}
               >
-                <Page
+                <LazyPage
                   pageNumber={i + 1}
                   scale={scale}
-                  renderTextLayer={true}
-                  renderAnnotationLayer={true}
+                  isNearViewport={isNearViewport(i + 1)}
+                  estimatedHeight={estimatedHeight}
                 />
               </div>
             ))}
