@@ -114,9 +114,7 @@ export function PdfSidebar({ currentFile, onFileSelect }: PdfSidebarProps) {
           variant="ghost"
           size="sm"
           className="w-full justify-start"
-          onClick={() =>
-            setTheme(resolvedTheme === "dark" ? "light" : "dark")
-          }
+          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
         >
           <HugeiconsIcon
             icon={resolvedTheme === "dark" ? Sun01Icon : Moon02Icon}

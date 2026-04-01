@@ -44,31 +44,28 @@ export default function Page() {
     [totalPages]
   )
 
-  const handleTocNavigate = useCallback(
-    async (dest: OutlineItem["dest"]) => {
-      if (!dest || !pdfDocRef.current) return
+  const handleTocNavigate = useCallback(async (dest: OutlineItem["dest"]) => {
+    if (!dest || !pdfDocRef.current) return
 
-      try {
-        let explicitDest: unknown[]
-        if (typeof dest === "string") {
-          explicitDest = (await pdfDocRef.current.getDestination(
-            dest
-          )) as unknown[]
-        } else {
-          explicitDest = dest
-        }
-
-        if (!explicitDest) return
-
-        const ref = explicitDest[0] as { num: number; gen: number }
-        const pageIndex = await pdfDocRef.current.getPageIndex(ref)
-        setCurrentPage(pageIndex + 1)
-      } catch {
-        // If destination resolution fails, ignore silently
+    try {
+      let explicitDest: unknown[]
+      if (typeof dest === "string") {
+        explicitDest = (await pdfDocRef.current.getDestination(
+          dest
+        )) as unknown[]
+      } else {
+        explicitDest = dest
       }
-    },
-    []
-  )
+
+      if (!explicitDest) return
+
+      const ref = explicitDest[0] as { num: number; gen: number }
+      const pageIndex = await pdfDocRef.current.getPageIndex(ref)
+      setCurrentPage(pageIndex + 1)
+    } catch {
+      // If destination resolution fails, ignore silently
+    }
+  }, [])
 
   const handleDocumentRef = useCallback(
     (pdf: pdfjs.PDFDocumentProxy | null) => {
@@ -80,10 +77,7 @@ export default function Page() {
   return (
     <SidebarProvider>
       <div className="flex h-svh w-full">
-        <PdfSidebar
-          currentFile={currentFile}
-          onFileSelect={handleFileSelect}
-        />
+        <PdfSidebar currentFile={currentFile} onFileSelect={handleFileSelect} />
 
         <PdfViewer
           file={currentFile}

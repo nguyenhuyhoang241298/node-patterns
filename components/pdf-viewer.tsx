@@ -27,10 +27,7 @@ interface OutlineItem {
 
 interface PdfViewerProps {
   file: string | null
-  onLoadSuccess: (data: {
-    numPages: number
-    outline: OutlineItem[]
-  }) => void
+  onLoadSuccess: (data: { numPages: number; outline: OutlineItem[] }) => void
   onDocumentRef?: (pdf: pdfjs.PDFDocumentProxy | null) => void
   currentPage: number
   totalPages: number
@@ -51,7 +48,10 @@ export function PdfViewer({
   const handleDocumentLoadSuccess = useCallback(
     async (pdf: pdfjs.PDFDocumentProxy) => {
       const outline = (await pdf.getOutline()) ?? []
-      onLoadSuccess({ numPages: pdf.numPages, outline: outline as unknown as OutlineItem[] })
+      onLoadSuccess({
+        numPages: pdf.numPages,
+        outline: outline as unknown as OutlineItem[],
+      })
       onDocumentRef?.(pdf)
       setLoading(false)
     },

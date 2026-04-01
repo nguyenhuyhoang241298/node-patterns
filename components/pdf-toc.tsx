@@ -64,7 +64,7 @@ export function PdfToc({ outline, onNavigate }: PdfTocProps) {
   return (
     <ScrollArea className="h-full">
       <div className="p-2">
-        <h3 className="mb-2 px-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+        <h3 className="mb-2 px-2 text-xs font-medium tracking-wider text-muted-foreground uppercase">
           Mục lục
         </h3>
         <ul className="space-y-0.5">
