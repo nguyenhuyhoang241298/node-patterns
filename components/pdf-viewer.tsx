@@ -95,8 +95,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
     const [loading, setLoading] = useState(false)
     // renderScale = actual react-pdf scale (crisp render)
     // visualScale = CSS transform scale (smooth animation during pinch)
-    const [renderScale, setRenderScale] = useState(1)
-    const [visualScale, setVisualScale] = useState(1)
+    const [renderScale, setRenderScale] = useState(1.75)
+    const [visualScale, setVisualScale] = useState(1.75)
     const [visiblePages, setVisiblePages] = useState<Set<number>>(new Set([1]))
     const [pageHeight, setPageHeight] = useState(1056)
     const containerRef = useRef<HTMLDivElement>(null)
@@ -163,7 +163,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
 
     useImperativeHandle(ref, () => ({ scrollToPage }), [scrollToPage])
 
-    // Commit zoom: apply visualScale as renderScale, preserve scroll position
+    // Commit zoom: apply visualScale as renderScale, preserve current page position
     const commitZoom = useCallback(
       (newScale: number) => {
         const container = containerRef.current
@@ -173,12 +173,12 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
           return
         }
 
-        // Calculate scroll ratio before scale change
-        const scrollRatio =
-          container.scrollHeight > container.clientHeight
-            ? container.scrollTop /
-              (container.scrollHeight - container.clientHeight)
-            : 0
+        // Find the current page element and its offset relative to the container
+        const pageEl = pageRefs.current.get(currentPage)
+        const oldScale = renderScale
+        const pageOffsetFromTop = pageEl
+          ? pageEl.offsetTop - container.scrollTop
+          : 0
 
         // Expand visible range around current page before scale change
         setVisiblePages((prev) => {
@@ -196,15 +196,15 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
         setRenderScale(newScale)
         setVisualScale(newScale)
 
-        // Restore scroll position after render
+        // Restore scroll so the current page stays at the same visual position
         requestAnimationFrame(() => {
-          const newScrollTop =
-            scrollRatio *
-            (container.scrollHeight - container.clientHeight)
-          container.scrollTop = newScrollTop
+          const pageElAfter = pageRefs.current.get(currentPage)
+          if (pageElAfter) {
+            container.scrollTop = pageElAfter.offsetTop - pageOffsetFromTop
+          }
         })
       },
-      [currentPage, totalPages]
+      [currentPage, totalPages, renderScale]
     )
 
     // Pinch-to-zoom on trackpad (Ctrl+wheel)
