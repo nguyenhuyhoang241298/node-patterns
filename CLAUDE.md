@@ -9,15 +9,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `pnpm lint` — run ESLint
 - `pnpm format` — format with Prettier
 - `pnpm typecheck` — run TypeScript type checking (`tsc --noEmit`)
+- `pnpm test` — run unit tests (Vitest, `lib/**/*.test.ts`)
 
 ## Architecture
 
 Next.js 16 app (App Router) with React 19, Tailwind CSS v4, and shadcn/ui (radix-luma style).
 
 - `app/` — Next.js App Router pages and layouts. Uses RSC by default.
+- `app/api/pdfs/` — route handlers that list PDFs in Cloudflare R2 and hand out presigned upload/read URLs (the browser talks to R2 directly). Config via env, see `.env.example` and README.
 - `components/ui/` — shadcn/ui components. Add new ones with `npx shadcn@latest add <component>`.
-- `components/` — app-level components (e.g., `theme-provider.tsx` wraps next-themes).
+- `components/` — app-level components: `pdf-reader` (state), `pdf-viewer` (continuous scroll, lazy pages, zoom), `pdf-sidebar` + `pdf-upload`, `pdf-toc`, `theme-provider`.
 - `lib/utils.ts` — `cn()` helper (clsx + tailwind-merge).
+- `lib/` — also pure helpers with tests (`pdf-keys`, `zoom`, `current-page`, `upload-auth`), the server-only R2 client (`r2.ts`) and the self-hosted pdf.js worker setup (`pdf-worker.ts`).
 - `hooks/` — custom React hooks.
 
 Path alias: `@/*` maps to the project root.
