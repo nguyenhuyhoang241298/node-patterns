@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -57,6 +58,15 @@ interface PdfViewerProps {
 const OVERSCAN = 5
 const ZOOM_DEBOUNCE_MS = 200
 const SMOOTH_SCROLL_MAX_PAGES = 10
+/** How long a scroll anchor is re-applied while page sizes settle */
+const ANCHOR_HOLD_MS = 1000
+
+interface ScrollAnchor {
+  page: number
+  /** 0 = page top at viewport top; 0.5 = viewport top halfway into the page */
+  fraction: number
+  until: number
+}
 
 const LazyPage = memo(function LazyPage({
   pageNumber,
@@ -105,11 +115,23 @@ export function PdfViewer({
   const [renderScale, setRenderScale] = useState(DEFAULT_SCALE)
   const [visualScale, setVisualScale] = useState(DEFAULT_SCALE)
   const visualScaleRef = useRef(DEFAULT_SCALE)
+  // Pinch preview scales around the viewport centre (content-local y, px)
+  const [zoomOriginY, setZoomOriginY] = useState(0)
   const [nearPages, setNearPages] = useState<Set<number>>(() => new Set([1]))
   const [pageHeight, setPageHeight] = useState(1056)
   const containerRef = useRef<HTMLDivElement>(null)
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map())
   const zoomDebounceRef = useRef<ReturnType<typeof setTimeout>>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const anchorRef = useRef<ScrollAnchor | null>(null)
+  const aliveRef = useRef(true)
+
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
 
   // Resolve the R2 key to a short-lived signed URL
   useEffect(() => {
@@ -141,23 +163,33 @@ export function PdfViewer({
 
   const handleDocumentLoadSuccess = useCallback(
     async (pdf: pdfjs.PDFDocumentProxy) => {
-      const outline = (await pdf.getOutline()) ?? []
-      onLoadSuccess({
-        numPages: pdf.numPages,
-        outline: outline as unknown as OutlineItem[],
-      })
-      onDocumentRef?.(pdf)
-      const page = await pdf.getPage(1)
-      const viewport = page.getViewport({ scale: 1 })
-      const scale = fitWidthScale(
-        containerRef.current?.clientWidth ?? 0,
-        viewport.width
-      )
-      visualScaleRef.current = scale
-      setRenderScale(scale)
-      setVisualScale(scale)
-      setPageHeight(viewport.height)
-      setDocLoaded(true)
+      // The user may switch books while we await; a stale viewer must not
+      // push the old document's data into the reader.
+      try {
+        const outline = (await pdf.getOutline()) ?? []
+        const page = await pdf.getPage(1)
+        if (!aliveRef.current) return
+        const viewport = page.getViewport({ scale: 1 })
+        const scale = fitWidthScale(
+          containerRef.current?.clientWidth ?? 0,
+          viewport.width
+        )
+        visualScaleRef.current = scale
+        setRenderScale(scale)
+        setVisualScale(scale)
+        setPageHeight(viewport.height)
+        setDocLoaded(true)
+        onLoadSuccess({
+          numPages: pdf.numPages,
+          outline: outline as unknown as OutlineItem[],
+        })
+        onDocumentRef?.(pdf)
+      } catch (e) {
+        if (!aliveRef.current) return
+        setLoadError(
+          `Không mở được PDF: ${e instanceof Error ? e.message : String(e)}`
+        )
+      }
     },
     [onLoadSuccess, onDocumentRef]
   )
@@ -197,21 +229,53 @@ export function PdfViewer({
     return tops
   }, [totalPages])
 
+  /** Scroll so the anchored page position is at the viewport top */
+  const applyAnchor = useCallback(() => {
+    const anchor = anchorRef.current
+    const container = containerRef.current
+    if (!anchor || !container) return
+    if (performance.now() > anchor.until) {
+      anchorRef.current = null
+      return
+    }
+    const el = pageRefs.current.get(anchor.page)
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const delta =
+      rect.top -
+      container.getBoundingClientRect().top +
+      anchor.fraction * rect.height
+    if (Math.abs(delta) >= 1) container.scrollTop += delta
+  }, [])
+
+  const setAnchor = useCallback(
+    (page: number, fraction: number) => {
+      anchorRef.current = {
+        page,
+        fraction,
+        until: performance.now() + ANCHOR_HOLD_MS,
+      }
+      applyAnchor()
+    },
+    [applyAnchor]
+  )
+
   const scrollToPage = useCallback(
     (page: number) => {
       const el = pageRefs.current.get(page)
       if (!el) return
       markNear(page)
-      const smooth = Math.abs(page - currentPage) <= SMOOTH_SCROLL_MAX_PAGES
-      requestAnimationFrame(() => {
-        el.scrollIntoView({
-          behavior: smooth ? "smooth" : "auto",
-          block: "start",
-        })
-      })
+      if (Math.abs(page - currentPage) <= SMOOTH_SCROLL_MAX_PAGES) {
+        anchorRef.current = null
+        el.scrollIntoView({ behavior: "smooth", block: "start" })
+      } else {
+        // Far jumps: pages around the target render after we scroll and
+        // change size, so hold the target at the top until they settle
+        setAnchor(page, 0)
+      }
       onPageChange(page)
     },
-    [markNear, onPageChange, currentPage]
+    [markNear, onPageChange, currentPage, setAnchor]
   )
 
   useImperativeHandle(ref, () => ({ scrollToPage }), [scrollToPage])
@@ -226,32 +290,62 @@ export function PdfViewer({
   }
 
   // Commit zoom: re-render at newScale, keeping the reading position inside the current page
+  // The anchor is restored after the new scale is committed to the DOM (see
+  // the layout effect below), measured in the current, possibly CSS-scaled,
+  // coordinates so it also works mid-pinch.
   const commitZoom = useCallback(
     (newScale: number) => {
       const container = containerRef.current
-      const pageEl = pageRefs.current.get(currentPage)
-      let fraction = 0
-      if (container && pageEl) {
+      if (container) {
         const containerTop = container.getBoundingClientRect().top
-        const rect = pageEl.getBoundingClientRect()
-        fraction = rect.height > 0 ? (containerTop - rect.top) / rect.height : 0
+        const tops = measurePageTops()
+        const page = findPageAtOffset(tops, container.scrollTop)
+        const rect = pageRefs.current.get(page)?.getBoundingClientRect()
+        const fraction =
+          rect && rect.height > 0 ? (containerTop - rect.top) / rect.height : 0
+        anchorRef.current = {
+          page,
+          fraction,
+          until: performance.now() + ANCHOR_HOLD_MS,
+        }
+        markNear(page)
       }
-
-      markNear(currentPage)
       visualScaleRef.current = newScale
       setRenderScale(newScale)
       setVisualScale(newScale)
-
-      requestAnimationFrame(() => {
-        const after = pageRefs.current.get(currentPage)
-        if (!container || !after) return
-        const containerTop = container.getBoundingClientRect().top
-        const rect = after.getBoundingClientRect()
-        container.scrollTop += rect.top - containerTop + fraction * rect.height
-      })
     },
-    [currentPage, markNear]
+    [markNear, measurePageTops]
   )
+
+  useLayoutEffect(() => {
+    applyAnchor()
+  }, [renderScale, applyAnchor])
+
+  // Re-apply the anchor while page sizes settle (pages render asynchronously)
+  useEffect(() => {
+    const content = contentRef.current
+    if (!content) return
+    const observer = new ResizeObserver(() => applyAnchor())
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [totalPages, applyAnchor])
+
+  // Any user scrolling input releases the anchor
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    const release = (e: Event) => {
+      if (e instanceof WheelEvent && e.ctrlKey) return
+      anchorRef.current = null
+    }
+    const events = ["wheel", "touchstart", "keydown", "pointerdown"] as const
+    for (const name of events) {
+      container.addEventListener(name, release, { passive: true })
+    }
+    return () => {
+      for (const name of events) container.removeEventListener(name, release)
+    }
+  }, [])
 
   // Pinch-to-zoom on trackpad (Ctrl+wheel): animate with CSS, re-render after a pause
   useEffect(() => {
@@ -263,11 +357,22 @@ export function PdfViewer({
       e.preventDefault()
 
       const next = clampScale(visualScaleRef.current - e.deltaY * 0.01)
+      const content = contentRef.current
+      if (!zoomDebounceRef.current && content) {
+        // Pinch starts: content is unscaled, so this is in layout coordinates
+        const box = container.getBoundingClientRect()
+        setZoomOriginY(
+          box.top +
+            container.clientHeight / 2 -
+            content.getBoundingClientRect().top
+        )
+      }
       visualScaleRef.current = next
       setVisualScale(next)
 
       if (zoomDebounceRef.current) clearTimeout(zoomDebounceRef.current)
       zoomDebounceRef.current = setTimeout(() => {
+        zoomDebounceRef.current = null
         commitZoom(visualScaleRef.current)
       }, ZOOM_DEBOUNCE_MS)
     }
@@ -464,12 +569,11 @@ export function PdfViewer({
             error={null}
           >
             <div
+              ref={contentRef}
               style={{
                 transform:
                   cssZoomRatio !== 1 ? `scale(${cssZoomRatio})` : undefined,
-                transformOrigin: "top center",
-                transition:
-                  cssZoomRatio === 1 ? "transform 150ms ease-out" : undefined,
+                transformOrigin: `50% ${zoomOriginY}px`,
               }}
             >
               {Array.from({ length: totalPages }, (_, i) => (
