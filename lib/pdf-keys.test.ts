@@ -95,3 +95,9 @@ describe("validateUpload", () => {
     expect(validateUpload({ name: "a.pdf", size: 10, type: "" })).toBeNull()
   })
 })
+
+describe("validateUpload with unknown type", () => {
+  it("rejects a non-.pdf name", () => {
+    expect(validateUpload({ name: "a.txt", size: 10, type: "" })).not.toBeNull()
+  })
+})

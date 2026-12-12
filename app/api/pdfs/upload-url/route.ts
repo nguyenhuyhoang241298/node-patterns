@@ -42,7 +42,8 @@ export async function POST(request: NextRequest) {
   const invalid = validateUpload({
     name: filename,
     size,
-    type: "application/pdf",
+    // The browser's MIME type is not sent; "" makes validateUpload require a .pdf name
+    type: "",
   })
   if (!filename || invalid) {
     return NextResponse.json(

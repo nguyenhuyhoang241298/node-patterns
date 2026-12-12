@@ -1,13 +1,8 @@
 "use client"
 
 import { ScrollArea } from "@/components/ui/scroll-area"
+import type { OutlineItem } from "@/lib/pdf-types"
 import { cn } from "@/lib/utils"
-
-interface OutlineItem {
-  title: string
-  dest: string | unknown[] | null
-  items: OutlineItem[]
-}
 
 interface PdfTocProps {
   outline: OutlineItem[]
