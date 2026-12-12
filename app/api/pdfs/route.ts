@@ -1,10 +1,18 @@
-import { readdir } from "node:fs/promises"
-import { join } from "node:path"
 import { NextResponse } from "next/server"
 
+import { errorMessage, listPdfs } from "@/lib/r2"
+
+export const dynamic = "force-dynamic"
+
 export async function GET() {
-  const publicDir = join(process.cwd(), "public")
-  const entries = await readdir(publicDir)
-  const files = entries.filter((f) => f.toLowerCase().endsWith(".pdf"))
-  return NextResponse.json({ files })
+  const uploadRequiresPassword = Boolean(process.env.UPLOAD_PASSWORD)
+  try {
+    const files = await listPdfs()
+    return NextResponse.json({ files, uploadRequiresPassword })
+  } catch (error) {
+    return NextResponse.json(
+      { files: [], uploadRequiresPassword, error: errorMessage(error) },
+      { status: 500 }
+    )
+  }
 }
