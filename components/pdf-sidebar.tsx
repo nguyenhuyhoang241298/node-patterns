@@ -1,8 +1,17 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useTheme } from "next-themes"
-import { pdfjs } from "react-pdf"
+import {
+  Book01Icon,
+  Moon02Icon,
+  Pdf01Icon,
+  Sun01Icon,
+} from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
+
+import { PdfUpload } from "@/components/pdf-upload"
+import { Button } from "@/components/ui/button"
 import {
   Sidebar,
   SidebarContent,
@@ -14,64 +23,71 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSkeleton,
+  useSidebar,
 } from "@/components/ui/sidebar"
-import { Button } from "@/components/ui/button"
-import {
-  Moon02Icon,
-  Sun01Icon,
-  Book01Icon,
-  Pdf01Icon,
-} from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
-
-interface PdfInfo {
-  filename: string
-  title: string
-}
+import type { PdfInfo } from "@/lib/pdf-types"
 
 interface PdfSidebarProps {
   currentFile: string | null
-  onFileSelect: (filename: string) => void
+  onFileSelect: (key: string) => void
 }
 
-function formatFilename(filename: string): string {
-  return filename.replace(/\.pdf$/i, "").replace(/[-_]/g, " ")
+interface PdfListResponse {
+  files: PdfInfo[]
+  uploadRequiresPassword: boolean
+  error?: string
+}
+
+async function fetchPdfList(): Promise<PdfListResponse> {
+  try {
+    const res = await fetch("/api/pdfs", { cache: "no-store" })
+    const data: Partial<PdfListResponse> = await res.json()
+    return {
+      files: data.files ?? [],
+      uploadRequiresPassword: Boolean(data.uploadRequiresPassword),
+      error: data.error ?? (res.ok ? undefined : `Lỗi HTTP ${res.status}`),
+    }
+  } catch {
+    return {
+      files: [],
+      uploadRequiresPassword: false,
+      error: "Không tải được danh sách tài liệu",
+    }
+  }
 }
 
 export function PdfSidebar({ currentFile, onFileSelect }: PdfSidebarProps) {
-  const [pdfs, setPdfs] = useState<PdfInfo[]>([])
+  const [pdfs, setPdfs] = useState<PdfInfo[] | null>(null)
+  const [requiresPassword, setRequiresPassword] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const { resolvedTheme, setTheme } = useTheme()
+  const { isMobile, setOpenMobile } = useSidebar()
+
+  const applyList = useCallback((data: PdfListResponse) => {
+    setPdfs(data.files)
+    setRequiresPassword(data.uploadRequiresPassword)
+    setError(data.error ?? null)
+  }, [])
 
   useEffect(() => {
-    async function loadPdfs() {
-      const res = await fetch("/api/pdfs")
-      const data: { files: string[] } = await res.json()
-
-      const infos: PdfInfo[] = await Promise.all(
-        data.files.map(async (filename) => {
-          try {
-            const pdf = await pdfjs.getDocument(`/${filename}`).promise
-            const metadata = await pdf.getMetadata()
-            const title =
-              (metadata.info as Record<string, string>)?.Title ||
-              formatFilename(filename)
-            pdf.destroy()
-            return { filename, title }
-          } catch {
-            return { filename, title: formatFilename(filename) }
-          }
-        })
-      )
-
-      setPdfs(infos)
-
-      if (infos.length > 0 && !currentFile) {
-        onFileSelect(infos[0].filename)
+    let cancelled = false
+    fetchPdfList().then((data) => {
+      if (cancelled) return
+      applyList(data)
+      if (data.files.length > 0 && !currentFile) {
+        onFileSelect(data.files[0].key)
       }
+    })
+    return () => {
+      cancelled = true
     }
-
-    loadPdfs()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const select = (key: string) => {
+    onFileSelect(key)
+    if (isMobile) setOpenMobile(false)
+  }
 
   return (
     <Sidebar>
@@ -80,6 +96,13 @@ export function PdfSidebar({ currentFile, onFileSelect }: PdfSidebarProps) {
           <HugeiconsIcon icon={Book01Icon} className="size-5" />
           <span className="font-medium">PDF Reader</span>
         </div>
+        <PdfUpload
+          requiresPassword={requiresPassword}
+          onUploaded={async (key) => {
+            applyList(await fetchPdfList())
+            select(key)
+          }}
+        />
       </SidebarHeader>
 
       <SidebarContent>
@@ -87,16 +110,27 @@ export function PdfSidebar({ currentFile, onFileSelect }: PdfSidebarProps) {
           <SidebarGroupLabel>Tài liệu</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {pdfs.length === 0 && (
-                <div className="px-4 py-2 text-sm text-muted-foreground">
+              {pdfs === null &&
+                Array.from({ length: 3 }, (_, i) => (
+                  <SidebarMenuItem key={i}>
+                    <SidebarMenuSkeleton showIcon />
+                  </SidebarMenuItem>
+                ))}
+              {error && (
+                <div className="px-2 py-2 text-sm text-destructive">
+                  {error}
+                </div>
+              )}
+              {pdfs?.length === 0 && !error && (
+                <div className="px-2 py-2 text-sm text-muted-foreground">
                   Không có file PDF
                 </div>
               )}
-              {pdfs.map((pdf) => (
-                <SidebarMenuItem key={pdf.filename}>
+              {pdfs?.map((pdf) => (
+                <SidebarMenuItem key={pdf.key}>
                   <SidebarMenuButton
-                    isActive={currentFile === pdf.filename}
-                    onClick={() => onFileSelect(pdf.filename)}
+                    isActive={currentFile === pdf.key}
+                    onClick={() => select(pdf.key)}
                     tooltip={pdf.title}
                   >
                     <HugeiconsIcon icon={Pdf01Icon} />
